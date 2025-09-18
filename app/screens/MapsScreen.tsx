@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  StyleSheet,
   TouchableOpacity,
   Modal,
   TextInput,
@@ -10,6 +9,7 @@ import {
   ScrollView,
   ActivityIndicator,
   Dimensions,
+  StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { db } from '../../src/firebase';
@@ -20,35 +20,14 @@ import { useLocation } from '../../src/context/LocationContext';
 import { useTheme } from '../../src/context/ThemeContext';
 import Icon from '@expo/vector-icons/MaterialIcons';
 import Constants from 'expo-constants';
+import { getMarkerColor, getMarkerLabel } from '../components/category';
+import Filter from '../components/filter';
 
 const { width, height } = Dimensions.get('window');
 
-// Directly set your Google Maps API key here
-const apiKey = "AIzaSyBbYp58aw_mEJuQzEvG-YMAUBvzf8l7kY0";
-
-// Category color mapping
-const getCategoryColor = (category: string): string => {
-  const colors: { [key: string]: string } = {
-    'School': '#FF6B6B',      // Red
-    'College': '#4ECDC4',     // Teal
-    'University': '#45B7D1',  // Blue
-    'Institute': '#96CEB4',   // Green
-    'Academy': '#FFEAA7',     // Yellow
-    'Training': '#DDA0DD',    // Plum
-    'Education': '#98D8C8',   // Mint
-    'Learning': '#F7DC6F',    // Gold
-    'General': '#95A5A6',     // Gray
-    'Other': '#000000ff',       // Light Gray
-  };
-  
-  // Find matching color or return default
-  for (const [key, color] of Object.entries(colors)) {
-    if (category.toLowerCase().includes(key.toLowerCase())) {
-      return color;
-    }
-  }
-  
-  return colors['General']; // Default color
+type FilterOptionProps = {
+  allMarkers: Organization[];
+  setFilteredMarkers: (markers: Organization[]) => void;
 };
 
 interface Organization {
@@ -62,7 +41,6 @@ interface Organization {
   category: string;
   contact?: string;
   description?: string;
-  // Additional fields from CSV
   type?: string;
   ratings?: string;
   star?: string;
@@ -92,9 +70,7 @@ interface Organization {
 
 const MapsScreen: React.FC = () => {
   const { user } = useAuth();
-  const { 
-    currentLocation 
-  } = useLocation();
+  const { currentLocation } = useLocation();
   const { theme } = useTheme();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [filteredOrganizations, setFilteredOrganizations] = useState<Organization[]>([]);
@@ -122,13 +98,12 @@ const MapsScreen: React.FC = () => {
 
   useEffect(() => {
     if (userAssignedData) {
-    loadOrganizations();
+      loadOrganizations();
     }
   }, [userAssignedData]);
 
   useEffect(() => {
-    // For now, show all organizations to debug the issue
-    // Apply search filter only
+    // Apply search filter
     const filtered = organizations.filter((org) => {
       if (!searchQuery) return true;
       return (
@@ -139,7 +114,7 @@ const MapsScreen: React.FC = () => {
     });
     
     console.log('Total organizations loaded:', organizations.length);
-    console.log('Filtered organizations:', filtered.length);
+    console.log('Search filtered organizations:', filtered.length);
     
     setFilteredOrganizations(filtered);
   }, [organizations, searchQuery]);
@@ -169,7 +144,6 @@ const MapsScreen: React.FC = () => {
   const parseJSONData = (jsonText: string): Organization[] => {
     try {
       const data = JSON.parse(jsonText);
-      console.log('Parsed JSON response:', data);
       
       if (!data.results || !Array.isArray(data.results)) {
         console.log('No results array found in response');
@@ -178,15 +152,12 @@ const MapsScreen: React.FC = () => {
       
       const organizations: Organization[] = [];
       
-      // Parse data from JSON results
       data.results.forEach((item: any, index: number) => {
-        // Parse coordinates from the Co-ordinates field
         const coordinates = item['Co-ordinates'] || '';
         const coordParts = coordinates.split(',').map((coord: string) => coord.trim());
         const latitude = parseFloat(coordParts[0]) || 0;
         const longitude = parseFloat(coordParts[1]) || 0;
         
-        // Map JSON fields to Organization object
         const org: Organization = {
           id: `org_${index}`,
           name: item.Title || 'Unknown Organization',
@@ -194,12 +165,10 @@ const MapsScreen: React.FC = () => {
           latitude: latitude,
           longitude: longitude,
           city: item.City || 'Unknown City',
-          state: item.area || 'Unknown State', // using 'area' as state
+          state: item.area || 'Unknown State',
           category: item.Category || 'General',
           contact: item.Phone || '',
           description: item.Title || '',
-          
-          // Additional fields from JSON
           type: item.Type || '',
           ratings: item.Ratings || '',
           star: item.Star || '',
@@ -227,7 +196,6 @@ const MapsScreen: React.FC = () => {
           addOns: item['Add-ons'] || '',
         };
         
-        // Only add if we have valid coordinates
         if (org.latitude !== 0 && org.longitude !== 0) {
           organizations.push(org);
         }
@@ -242,7 +210,6 @@ const MapsScreen: React.FC = () => {
 
   const loadUserAssignedData = async () => {
     if (!user) {
-      // For testing, set empty assigned data so all orgs show up
       setUserAssignedData({
         cities: [],
         areas: [],
@@ -273,7 +240,6 @@ const MapsScreen: React.FC = () => {
       }
     } catch (error) {
       console.error('Error loading user assigned data:', error);
-      // In case of error, show all organizations
       setUserAssignedData({
         cities: [],
         areas: [],
@@ -285,7 +251,6 @@ const MapsScreen: React.FC = () => {
     try {
       setLoading(true);
       
-      // Build URL with user's assigned cities and areas
       const cities = userAssignedData?.cities || [];
       const areas = userAssignedData?.areas || [];
       
@@ -355,15 +320,10 @@ const MapsScreen: React.FC = () => {
     }
   };
 
-  const getMarkerColor = (category: string) => {
-    return getCategoryColor(category);
-  };
-
-  // Calculate map region based on organizations
   const getMapRegion = () => {
     if (filteredOrganizations.length === 0) {
       return {
-        latitude: 12.9716, // Bangalore coordinates as default
+        latitude: 12.9716,
         longitude: 77.5946,
         latitudeDelta: 0.1,
         longitudeDelta: 0.1,
@@ -381,7 +341,7 @@ const MapsScreen: React.FC = () => {
     const centerLat = (minLat + maxLat) / 2;
     const centerLng = (minLng + maxLng) / 2;
     
-    const deltaLat = Math.max(maxLat - minLat, 0.01) * 1.2; // Add some padding
+    const deltaLat = Math.max(maxLat - minLat, 0.01) * 1.2;
     const deltaLng = Math.max(maxLng - minLng, 0.01) * 1.2;
     
     return {
@@ -392,25 +352,29 @@ const MapsScreen: React.FC = () => {
     };
   };
 
-  // filteredOrganizations is now managed as state
+  // Handle filter updates from Filter component
+  const handleFilterUpdate = (filteredMarkers: Organization[]) => {
+    console.log('Filter updated, received markers:', filteredMarkers.length);
+    setFilteredOrganizations(filteredMarkers);
+  };
 
   if (loading) {
     return (
-      <View style={[styles.loadingContainer, { backgroundColor: theme.colors.background }]}>
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: theme.colors.background }}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={[styles.loadingText, { color: theme.colors.text }]}>Loading organization data...</Text>
+        <Text style={{ marginTop: 16, fontSize: 16, color: theme.colors.text }}>Loading organization data...</Text>
       </View>
     );
   }
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      {/* Search Bar - Moved to Top */}
-      <View style={styles.searchContainer}>
-        <View style={[styles.searchBar, { backgroundColor: theme.colors.surface }]}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      {/* Search Bar */}
+      <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, borderRadius: 8, backgroundColor: theme.colors.surface }}>
           <Icon name="search" size={20} color={theme.colors.secondary} />
           <TextInput
-            style={[styles.searchInput, { color: theme.colors.text }]}
+            style={{ flex: 1, marginLeft: 8, fontSize: 16, color: theme.colors.text }}
             placeholder="Search organizations, cities, categories..."
             placeholderTextColor={theme.colors.secondary}
             value={searchQuery}
@@ -424,75 +388,75 @@ const MapsScreen: React.FC = () => {
         </View>
       </View>
 
-      {/* Assigned Areas Display - Compact Version */}
+      {/* Assigned Areas Display */}
       {userAssignedData && (userAssignedData.cities.length > 0 || userAssignedData.areas.length > 0) && (
-        <View style={[styles.assignedSectionCompact, { backgroundColor: theme.colors.surface }]}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.assignedScroll}>
+        <View style={{ marginHorizontal: 16, marginBottom: 8, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: theme.colors.surface }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexDirection: 'row' }}>
             {userAssignedData.cities.map((city, index) => (
-              <View key={`city_${index}`} style={[styles.assignedTag, { backgroundColor: '#E3F2FD' }]}>
+              <View key={`city_${index}`} style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, marginRight: 8, backgroundColor: '#E3F2FD' }}>
                 <Icon name="location-city" size={14} color="#1976D2" />
-                <Text style={[styles.assignedTagText, { color: '#1976D2' }]}>{city}</Text>
-            </View>
+                <Text style={{ fontSize: 12, fontWeight: '600', marginLeft: 4, color: '#1976D2' }}>{city}</Text>
+              </View>
             ))}
             {userAssignedData.areas.map((area, index) => (
-              <View key={`area_${index}`} style={[styles.assignedTag, { backgroundColor: '#E8F5E8' }]}>
+              <View key={`area_${index}`} style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, marginRight: 8, backgroundColor: '#E8F5E8' }}>
                 <Icon name="business" size={14} color="#2E7D32" />
-                <Text style={[styles.assignedTagText, { color: '#2E7D32' }]}>{area}</Text>
-                    </View>
+                <Text style={{ fontSize: 12, fontWeight: '600', marginLeft: 4, color: '#2E7D32' }}>{area}</Text>
+              </View>
             ))}
           </ScrollView>
-                  </View>
+        </View>
       )}
 
       {/* No Assigned Areas Message */}
       {userAssignedData && userAssignedData.cities.length === 0 && userAssignedData.areas.length === 0 && (
-        <View style={[styles.assignedSectionCompact, { backgroundColor: '#FFF3E0' }]}>
-          <View style={styles.noAssignmentContainer}>
+        <View style={{ marginHorizontal: 16, marginBottom: 8, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#FFF3E0' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12 }}>
             <Icon name="info" size={20} color="#F57C00" />
-            <Text style={[styles.noAssignmentText, { color: '#F57C00' }]}>
+            <Text style={{ marginLeft: 8, fontSize: 14, fontWeight: '500', color: '#F57C00' }}>
               No cities or areas assigned. Contact admin for assignment.
-                  </Text>
+            </Text>
           </View>
         </View>
       )}
 
       {/* Category Legend */}
       {filteredOrganizations.length > 0 && (
-        <View style={[styles.legendContainer, { backgroundColor: theme.colors.surface }]}>
-          <Text style={[styles.legendTitle, { color: theme.colors.text }]}>Categories:</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.legendScroll}>
+        <View style={{ paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E0E0E0', backgroundColor: theme.colors.surface }}>
+          <Text style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 8, color: theme.colors.text }}>Categories:</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexDirection: 'row' }}>
             {Array.from(new Set(filteredOrganizations.map(org => org.category))).map((category, index) => (
-              <View key={index} style={styles.legendItem}>
-                <View style={[styles.legendColor, { backgroundColor: getCategoryColor(category) }]} />
-                <Text style={[styles.legendText, { color: theme.colors.text }]}>{category}</Text>
+              <View key={index} style={{ flexDirection: 'row', alignItems: 'center', marginRight: 16 }}>
+                <View style={{ width: 12, height: 12, borderRadius: 6, marginRight: 6, backgroundColor: getMarkerColor(undefined, category) }} />
+                <Text style={{ fontSize: 12, fontWeight: '500', color: theme.colors.text }}>{category}</Text>
               </View>
-              ))}
-            </ScrollView>
-          </View>
+            ))}
+          </ScrollView>
+        </View>
       )}
 
       {/* Google Maps with Markers */}
-      <View style={styles.mapContainer}>
+      <View style={{ flex: 1, marginTop: 4 }}>
         {loading ? (
-          <View style={styles.mapLoadingContainer}>
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f5f5f5' }}>
             <ActivityIndicator size="large" color={theme.colors.primary} />
-            <Text style={[styles.mapLoadingText, { color: theme.colors.text }]}>
+            <Text style={{ marginTop: 16, fontSize: 16, fontWeight: '500', color: theme.colors.text }}>
               Loading organization data...
             </Text>
           </View>
         ) : filteredOrganizations.length === 0 ? (
-          <View style={styles.mapLoadingContainer}>
-            <Text style={[styles.mapLoadingText, { color: theme.colors.text }]}>
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f5f5f5' }}>
+            <Text style={{ marginTop: 16, fontSize: 16, fontWeight: '500', color: theme.colors.text }}>
               No organizations found for your assigned areas.
             </Text>
-            <Text style={[styles.noDataSubtext, { color: theme.colors.secondary }]}>
+            <Text style={{ marginTop: 8, fontSize: 14, textAlign: 'center', paddingHorizontal: 20, color: theme.colors.secondary }}>
               Contact admin if you think this is an error.
             </Text>
           </View>
         ) : (
           <MapView
-            key={`map-${filteredOrganizations.length}`} // Force re-render when data changes
-            style={styles.map}
+            key={`map-${filteredOrganizations.length}`}
+            style={{ flex: 1, width: '100%', height: '100%' }}
             provider={PROVIDER_GOOGLE}
             initialRegion={getMapRegion()}
           >
@@ -505,7 +469,7 @@ const MapsScreen: React.FC = () => {
                 }}
                 title={org.name}
                 description={`${org.category} • ${org.city}, ${org.state}`}
-                pinColor={getMarkerColor(org.category)}
+                pinColor={getMarkerColor(org.status, org.category)}
                 onPress={() => {
                   setSelectedOrg(org);
                   setShowDetails(true);
@@ -513,6 +477,14 @@ const MapsScreen: React.FC = () => {
               />
             ))}
           </MapView>
+        )}
+        
+        {/* Filter Component Overlay */}
+        {!loading && organizations.length > 0 && (
+          <Filter
+            allMarkers={organizations}
+            setFilteredMarkers={handleFilterUpdate}
+          />
         )}
       </View>
 
@@ -523,10 +495,10 @@ const MapsScreen: React.FC = () => {
         transparent
         onRequestClose={() => setShowDetails(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: theme.colors.text }]}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.5)', justifyContent: 'flex-end' }}>
+          <View style={{ borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '80%', backgroundColor: theme.colors.surface }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 20, borderBottomWidth: 1, borderBottomColor: '#e0e0e0' }}>
+              <Text style={{ fontSize: 20, fontWeight: 'bold', color: theme.colors.text }}>
                 {selectedOrg?.name}
               </Text>
               <TouchableOpacity onPress={() => setShowDetails(false)}>
@@ -534,136 +506,128 @@ const MapsScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.modalBody}>
-              {/*<View style={styles.detailRow}>
-                <Icon name="location-on" size={20} color={theme.colors.primary} />
-                <Text style={[styles.detailText, { color: theme.colors.text }]}>
-                  {selectedOrg?.address}
-                </Text>
-              </View>*/}
-
-              <View style={styles.detailRow}>
+            <ScrollView style={{ padding: 20 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                 <Icon name="business" size={20} color={theme.colors.primary} />
-                <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                   {selectedOrg?.category}
                 </Text>
               </View>
 
-              <View style={styles.detailRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                 <Icon name="location-city" size={20} color={theme.colors.primary} />
-                <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                   {selectedOrg?.city}, {selectedOrg?.state}
                 </Text>
               </View>
 
               {selectedOrg?.contact && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="phone" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     {selectedOrg.contact}
                   </Text>
                 </View>
               )}
 
               {selectedOrg?.description && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="info" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     {selectedOrg.description}
                   </Text>
                 </View>
               )}
 
-              {/* Additional CSV Data */}
               {selectedOrg?.type && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="category" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     Type: {selectedOrg.type}
                   </Text>
                 </View>
               )}
 
               {selectedOrg?.ratings && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="star" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     Ratings: {selectedOrg.ratings}
                   </Text>
                 </View>
               )}
 
               {selectedOrg?.website && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="web" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     Website: {selectedOrg.website}
                   </Text>
                 </View>
               )}
 
               {selectedOrg?.numberOfStudents && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="school" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     Students: {selectedOrg.numberOfStudents}
                   </Text>
                 </View>
               )}
 
               {selectedOrg?.decisionMakerName && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="person" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     Decision Maker: {selectedOrg.decisionMakerName}
                   </Text>
                 </View>
               )}
 
               {selectedOrg?.phoneDM && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="phone" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     DM Phone: {selectedOrg.phoneDM}
                   </Text>
                 </View>
               )}
 
               {selectedOrg?.whatsapp && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="chat" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     WhatsApp: {selectedOrg.whatsapp}
                   </Text>
                 </View>
               )}
 
               {selectedOrg?.eventTitle && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="event" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     Event: {selectedOrg.eventTitle}
                   </Text>
                 </View>
               )}
 
               {selectedOrg?.startDate && selectedOrg?.startTime && (
-                <View style={styles.detailRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
                   <Icon name="schedule" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.detailText, { color: theme.colors.text }]}>
+                  <Text style={{ marginLeft: 12, fontSize: 16, flex: 1, color: theme.colors.text }}>
                     Start: {selectedOrg.startDate} at {selectedOrg.startTime}
                   </Text>
                 </View>
               )}
             </ScrollView>
 
-            <View style={styles.modalActions}>
+            <View style={{ padding: 20, borderTopWidth: 1, borderTopColor: '#e0e0e0' }}>
               <TouchableOpacity
-                style={[styles.actionButton, { backgroundColor: theme.colors.primary }]}
+                style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 8, backgroundColor: theme.colors.primary }}
                 onPress={handleScheduleMeeting}
               >
                 <Icon name="event" size={20} color="#fff" />
-                <Text style={styles.actionButtonText}>Schedule Meeting</Text>
+                <Text style={{ color: '#fff', fontSize: 16, fontWeight: '600', marginLeft: 8 }}>Schedule Meeting</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -677,10 +641,10 @@ const MapsScreen: React.FC = () => {
         transparent
         onRequestClose={() => setShowMeetingForm(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: theme.colors.surface }]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: theme.colors.text }]}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.5)', justifyContent: 'flex-end' }}>
+          <View style={{ borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '80%', backgroundColor: theme.colors.surface }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 20, borderBottomWidth: 1, borderBottomColor: '#e0e0e0' }}>
+              <Text style={{ fontSize: 20, fontWeight: 'bold', color: theme.colors.text }}>
                 Schedule Meeting
               </Text>
               <TouchableOpacity onPress={() => setShowMeetingForm(false)}>
@@ -688,19 +652,19 @@ const MapsScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.modalBody}>
-              <Text style={[styles.inputLabel, { color: theme.colors.text }]}>Meeting Title *</Text>
+            <ScrollView style={{ padding: 20 }}>
+              <Text style={{ fontSize: 16, fontWeight: '600', marginBottom: 8, marginTop: 16, color: theme.colors.text }}>Meeting Title *</Text>
               <TextInput
-                style={[styles.textInput, { borderColor: theme.colors.border, color: theme.colors.text }]}
+                style={{ borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, borderColor: theme.colors.border, color: theme.colors.text }}
                 value={meetingData.title}
                 onChangeText={(text) => setMeetingData({ ...meetingData, title: text })}
                 placeholder="Enter meeting title"
                 placeholderTextColor={theme.colors.secondary}
               />
 
-              <Text style={[styles.inputLabel, { color: theme.colors.text }]}>Description</Text>
+              <Text style={{ fontSize: 16, fontWeight: '600', marginBottom: 8, marginTop: 16, color: theme.colors.text }}>Description</Text>
               <TextInput
-                style={[styles.textArea, { borderColor: theme.colors.border, color: theme.colors.text }]}
+                style={{ borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, height: 80, textAlignVertical: 'top', borderColor: theme.colors.border, color: theme.colors.text }}
                 value={meetingData.description}
                 onChangeText={(text) => setMeetingData({ ...meetingData, description: text })}
                 placeholder="Enter meeting description"
@@ -709,9 +673,9 @@ const MapsScreen: React.FC = () => {
                 numberOfLines={3}
               />
 
-              <Text style={[styles.inputLabel, { color: theme.colors.text }]}>Scheduled Time *</Text>
+              <Text style={{ fontSize: 16, fontWeight: '600', marginBottom: 8, marginTop: 16, color: theme.colors.text }}>Scheduled Time *</Text>
               <TextInput
-                style={[styles.textInput, { borderColor: theme.colors.border, color: theme.colors.text }]}
+                style={{ borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, borderColor: theme.colors.border, color: theme.colors.text }}
                 value={meetingData.scheduledTime}
                 onChangeText={(text) => setMeetingData({ ...meetingData, scheduledTime: text })}
                 placeholder="YYYY-MM-DD HH:MM"
@@ -719,13 +683,13 @@ const MapsScreen: React.FC = () => {
               />
             </ScrollView>
 
-            <View style={styles.modalActions}>
+            <View style={{ padding: 20, borderTopWidth: 1, borderTopColor: '#e0e0e0' }}>
               <TouchableOpacity
-                style={[styles.actionButton, { backgroundColor: theme.colors.success }]}
+                style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 8, backgroundColor: theme.colors.success }}
                 onPress={submitMeeting}
               >
                 <Icon name="send" size={20} color="#fff" />
-                <Text style={styles.actionButtonText}>Submit Request</Text>
+                <Text style={{ color: '#fff', fontSize: 16, fontWeight: '600', marginLeft: 8 }}>Submit Request</Text>
               </TouchableOpacity>
             </View>
           </View>

@@ -40,16 +40,28 @@ const HomeScreen: React.FC = () => {
     stopUnifiedTracking,
     isLiveTracking,
     liveUsers,
-    currentLocation 
+    currentLocation,
+    refreshTotalDistance
   } = useLocation();
   const { theme } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
   const [activeUsers, setActiveUsers] = useState<User[]>([]);
-  const [meetings, setMeetings] = useState([]);
+  const [meetings, setMeetings] = useState<any[]>([]);
 
   useEffect(() => {
     loadData();
   }, [user]);
+
+  // Refresh total distance periodically
+  useEffect(() => {
+    if (user && user.role !== 'admin') {
+      const interval = setInterval(() => {
+        refreshTotalDistance();
+      }, 30000); // Refresh every 30 seconds
+      
+      return () => clearInterval(interval);
+    }
+  }, [user, refreshTotalDistance]);
 
   const loadData = async () => {
     try {
@@ -60,21 +72,13 @@ const HomeScreen: React.FC = () => {
           const activeUsers = users.filter((u: any) => u.is_active === true);
           setActiveUsers(activeUsers);
           console.log(`Loaded ${activeUsers.length} active users out of ${users.length} total users`);
-          console.log('All users:', users.map(u => ({ 
-            name: u.name, 
-            is_active: u.is_active, 
-            role: u.role,
-            email: u.email 
-          })));
-          console.log('Active users:', activeUsers.map(u => ({ 
-            name: u.name, 
-            is_active: u.is_active, 
-            role: u.role 
-          })));
         } catch (usersError) {
           console.error('Error loading users:', usersError);
           setActiveUsers([]);
         }
+      } else {
+        // For regular users, refresh their total distance
+        await refreshTotalDistance();
       }
 
       try {
@@ -89,7 +93,6 @@ const HomeScreen: React.FC = () => {
       }
     } catch (error) {
       console.error('Error loading data:', error);
-      // Set empty arrays on error to prevent UI issues
       if (user?.role === 'admin') {
         setActiveUsers([]);
       }
@@ -164,8 +167,8 @@ const HomeScreen: React.FC = () => {
     } else {
       return [
         {
-          title: 'Distance Traveled',
-          value: `${totalDistance.toFixed(1)} km`,
+          title: 'Distance Traveled Today',
+          value: `${totalDistance.toFixed(2)} km`,
           icon: 'directions-walk',
           color: theme.colors.primary,
         },
@@ -232,16 +235,19 @@ const HomeScreen: React.FC = () => {
               />
               <View style={styles.trackingInfo}>
                 <Text style={[styles.trackingTitle, { color: theme.colors.text }]}>
-                  📍 Location Tracking
+                  Location Tracking
                 </Text>
                 <Text style={[styles.trackingStatus, { color: theme.colors.secondary }]}>
                   {isTracking ? 'Active - Admin can see your location' : 'Inactive - Private location'}
                 </Text>
                 {currentLocation && isTracking && (
                   <Text style={[styles.locationText, { color: theme.colors.primary }]}>
-                    📍 Lat: {currentLocation.latitude.toFixed(4)}, Lng: {currentLocation.longitude.toFixed(4)}
+                    Current: Lat {currentLocation.latitude.toFixed(4)}, Lng {currentLocation.longitude.toFixed(4)}
                   </Text>
                 )}
+                <Text style={[styles.distanceText, { color: theme.colors.primary }]}>
+                  Distance Today: {totalDistance.toFixed(2)} km
+                </Text>
               </View>
             </View>
             <TouchableOpacity
@@ -254,7 +260,7 @@ const HomeScreen: React.FC = () => {
               onPress={handleUnifiedTrackingToggle}
             >
               <Text style={styles.trackingButtonText}>
-                {isTracking ? '🛑 Stop Tracking' : '▶️ Start Tracking'}
+                {isTracking ? 'Stop Tracking' : 'Start Tracking'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -287,7 +293,7 @@ const HomeScreen: React.FC = () => {
             <View style={styles.liveSectionHeader}>
               <Icon name="my-location" size={24} color="#FF6B35" />
               <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-                🔴 Live Tracking Users ({liveUsers.length})
+                Live Tracking Users ({liveUsers.length})
               </Text>
             </View>
             
@@ -306,10 +312,10 @@ const HomeScreen: React.FC = () => {
                   </View>
                   <View style={styles.locationInfo}>
                     <Text style={[styles.locationText, { color: theme.colors.secondary }]}>
-                      📍 Lat: {liveUser.location.latitude.toFixed(4)}, Lng: {liveUser.location.longitude.toFixed(4)}
+                      Lat: {liveUser.location.latitude.toFixed(4)}, Lng: {liveUser.location.longitude.toFixed(4)}
                     </Text>
                     <Text style={[styles.lastUpdateText, { color: theme.colors.secondary }]}>
-                      ⏰ Updated: {Math.round((Date.now() - liveUser.lastUpdate) / 1000)}s ago
+                      Updated: {Math.round((Date.now() - liveUser.lastUpdate) / 1000)}s ago
                     </Text>
                   </View>
                 </View>
@@ -430,6 +436,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginTop: 4,
   },
+  distanceText: {
+    fontSize: 16,
+    fontWeight: '600',
+    marginTop: 6,
+  },
   unifiedTrackingButton: {
     paddingVertical: 12,
     paddingHorizontal: 24,
@@ -493,29 +504,6 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 14,
     fontWeight: '500',
-  },
-  // Live tracking styles
-  liveTrackingCard: {
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 16,
-    borderWidth: 2,
-    borderColor: '#FF6B35',
-    ...(Platform.OS === 'web' ? {
-      boxShadow: '0px 4px 8px rgba(255, 107, 53, 0.2)',
-    } : {
-      shadowColor: '#FF6B35',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.2,
-      shadowRadius: 8,
-      elevation: 4,
-    }),
-  },
-  liveTrackingButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    marginTop: 12,
   },
   locationText: {
     fontSize: 12,

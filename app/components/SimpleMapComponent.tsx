@@ -27,9 +27,7 @@ interface MarkerProps {
 
 // Simple MapView using react-native-maps
 export const MapView: React.FC<MapComponentProps> = ({ style, initialRegion, children }) => {
-  console.log('MapView rendering with region:', initialRegion);
-  console.log('MapView children count:', React.Children.count(children));
-  
+
   const defaultRegion = {
     latitude: 12.9716,
     longitude: 77.5946,
@@ -50,9 +48,7 @@ export const MapView: React.FC<MapComponentProps> = ({ style, initialRegion, chi
   );
 };
 
-export const Marker: React.FC<MarkerProps> = ({ coordinate, title, description, pinColor, onPress }) => {
-  console.log('Rendering marker:', title, coordinate);
-  
+export const Marker: React.FC<MarkerProps> = ({ coordinate, title, description, pinColor, onPress }) => {  
   return (
     <RNMarker
       coordinate={coordinate}

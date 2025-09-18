@@ -14,17 +14,28 @@ import {
   setDoc,
   Timestamp,
   where,
+  updateDoc,
 } from 'firebase/firestore';
 
 const LOCATION_TASK_NAME = 'background-location-task';
 
-// Google Distance Matrix API based distance calculation
-const GOOGLE_API_KEY = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY as string | undefined;
+// Helper function to calculate straight-line distance between two points (Haversine formula)
+const calculateStraightLineDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+  const R = 6371; // Earth's radius in kilometers
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = 
+    Math.sin(dLat/2) * Math.sin(dLat/2) +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+    Math.sin(dLon/2) * Math.sin(dLon/2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  const distance = R * c;
+  return distance;
+};
 
-// Debug: Log environment variables (remove in production)
-console.log('Environment variables check:');
-console.log('EXPO_PUBLIC_GOOGLE_MAPS_API_KEY:', GOOGLE_API_KEY ? 'Set' : 'Not set');
-console.log('All EXPO_PUBLIC_ vars:', Object.keys(process.env).filter(key => key.startsWith('EXPO_PUBLIC_')));
+// Google Distance Matrix API based distance calculation
+const GOOGLE_API_KEY = "AIzaSyBbYp58aw_mEJuQzEvG-YMAUBvzf8l7kY0";
+
 const getDrivingDistanceKm = async (
   originLat: number,
   originLng: number,
@@ -32,8 +43,9 @@ const getDrivingDistanceKm = async (
   destLng: number
 ): Promise<number | null> => {
   if (!GOOGLE_API_KEY) {
-    console.warn('Google Distance API failed or not configured; distance not accumulated');
-    return null;
+    console.warn('Google Distance API not configured, using straight-line distance');
+    const straightLineKm = calculateStraightLineDistance(originLat, originLng, destLat, destLng);
+    return straightLineKm * 1.3; // Add 30% for road routing vs straight line
   }
   
   const url = `https://maps.googleapis.com/maps/api/distancematrix/json?units=metric&origins=${encodeURIComponent(
@@ -44,7 +56,9 @@ const getDrivingDistanceKm = async (
     const res = await fetch(url);
     if (!res.ok) {
       console.warn(`Google Distance API request failed: ${res.status} ${res.statusText}`);
-      return null;
+      // Fallback to straight-line distance with road factor
+      const straightLineKm = calculateStraightLineDistance(originLat, originLng, destLat, destLng);
+      return straightLineKm * 1.3;
     }
     
     const data = await res.json();
@@ -52,15 +66,151 @@ const getDrivingDistanceKm = async (
     
     if (el?.status === 'OK' && el?.distance?.value != null) {
       const distanceKm = el.distance.value / 1000; // meters to km
-      console.log(`Distance calculated: ${distanceKm.toFixed(2)} km (Google)`);
+      console.log(`Distance calculated: ${distanceKm.toFixed(3)} km (Google API)`);
       return distanceKm;
     } else {
       console.warn(`Google Distance API error: ${el?.status || 'Unknown error'}`);
-      return null;
+      // Fallback to straight-line distance with road factor
+      const straightLineKm = calculateStraightLineDistance(originLat, originLng, destLat, destLng);
+      const fallbackDistance = straightLineKm * 1.3;
+      console.log(`Using fallback distance: ${fallbackDistance.toFixed(3)} km (straight-line * 1.3)`);
+      return fallbackDistance;
     }
   } catch (error) {
     console.warn('Google Distance API request failed:', error);
-    return null;
+    // Fallback to straight-line distance with road factor
+    const straightLineKm = calculateStraightLineDistance(originLat, originLng, destLat, destLng);
+    const fallbackDistance = straightLineKm * 1.3;
+    console.log(`Using fallback distance: ${fallbackDistance.toFixed(3)} km (error fallback)`);
+    return fallbackDistance;
+  }
+};
+
+// Helper function to get current date string (YYYY-MM-DD)
+const getCurrentDateString = (): string => {
+  const now = new Date();
+  return now.toISOString().split('T')[0];
+};
+
+// Helper function to store travelled distance in Firebase
+const storeTravelledDistance = async (userId: string, distanceKm: number) => {
+  const currentDate = getCurrentDateString();
+  const docId = `${currentDate}_${userId}`;
+  
+  try {
+    const travelledRef = fsDoc(db, 'travelled', docId);
+    
+    // Try to get the existing document first
+    try {
+      const existingSnapshot = await getDocs(query(
+        collection(db, 'travelled'), 
+        where('current_date', '==', currentDate), 
+        where('user_id', '==', userId)
+      ));
+      
+      if (!existingSnapshot.empty) {
+        // Update existing document
+        const existingData = existingSnapshot.docs[0].data();
+        const newTotalDistance = (existingData.travelled_distance_kms || 0) + distanceKm;
+        
+        await updateDoc(existingSnapshot.docs[0].ref, {
+          travelled_distance_kms: newTotalDistance,
+          updated_at: serverTimestamp(),
+        });
+        
+        console.log(`Updated daily distance for ${userId}: ${newTotalDistance.toFixed(2)} km`);
+      } else {
+        // Create new document
+        await setDoc(travelledRef, {
+          current_date: currentDate,
+          user_id: userId,
+          travelled_distance_kms: distanceKm,
+          created_at: serverTimestamp(),
+          updated_at: serverTimestamp(),
+        });
+        
+        console.log(`Created new daily distance record for ${userId}: ${distanceKm.toFixed(2)} km`);
+      }
+    } catch (queryError) {
+      console.log('Query failed, trying direct document creation:', queryError);
+      // Fallback: try to create/update the document directly
+      await setDoc(travelledRef, {
+        current_date: currentDate,
+        user_id: userId,
+        travelled_distance_kms: distanceKm,
+        created_at: serverTimestamp(),
+        updated_at: serverTimestamp(),
+      }, { merge: true });
+      
+      console.log(`Created/merged daily distance record for ${userId}: ${distanceKm.toFixed(2)} km`);
+    }
+  } catch (error) {
+    console.error('Error storing travelled distance:', error);
+  }
+};
+
+// Helper function to store live tracking data
+const storeLiveTrackingData = async (userId: string, locationData: LocationData) => {
+  const currentDate = getCurrentDateString();
+  const docId = `${currentDate}_${userId}`;
+  
+  try {
+    const liveTrackingRef = fsDoc(db, 'live_tracking_daily', docId);
+    const timestamp = Date.now();
+    
+    const locationPoint = {
+      lat: locationData.latitude,
+      lng: locationData.longitude,
+      timestamp: timestamp,
+      accuracy: locationData.accuracy || null,
+    };
+    
+    // Try to get the existing document first
+    try {
+      const existingSnapshot = await getDocs(query(
+        collection(db, 'live_tracking_daily'), 
+        where('current_date', '==', currentDate), 
+        where('user_id', '==', userId)
+      ));
+      
+      if (!existingSnapshot.empty) {
+        // Update existing document - append to locations array
+        const existingData = existingSnapshot.docs[0].data();
+        const existingLocations = existingData.locations || [];
+        
+        await updateDoc(existingSnapshot.docs[0].ref, {
+          locations: [...existingLocations, locationPoint],
+          last_updated: serverTimestamp(),
+        });
+        
+        console.log(`Updated live tracking data for ${userId} on ${currentDate} (${existingLocations.length + 1} points)`);
+      } else {
+        // Create new document
+        await setDoc(liveTrackingRef, {
+          current_date: currentDate,
+          user_id: userId,
+          locations: [locationPoint],
+          created_at: serverTimestamp(),
+          last_updated: serverTimestamp(),
+        });
+        
+        console.log(`Created new live tracking record for ${userId} on ${currentDate}`);
+      }
+    } catch (queryError) {
+      console.log('Query failed, trying direct document creation:', queryError);
+      // Fallback: try to create/update the document directly using merge
+      await setDoc(liveTrackingRef, {
+        current_date: currentDate,
+        user_id: userId,
+        locations: [locationPoint],
+        created_at: serverTimestamp(),
+        last_updated: serverTimestamp(),
+      }, { merge: true });
+      
+      console.log(`Created/merged live tracking data for ${userId} on ${currentDate}`);
+    }
+  } catch (error) {
+    console.error('Error storing live tracking data:', error);
   }
 };
 
@@ -93,6 +243,8 @@ interface LocationContextType {
   }>;
   // Admin functions
   getLiveTrackingUsers: () => Promise<void>;
+  // Function to refresh total distance
+  refreshTotalDistance: () => Promise<void>;
 }
 
 const LocationContext = createContext<LocationContextType | undefined>(undefined);
@@ -115,7 +267,7 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
     const { locations } = data as { locations: Location.LocationObject[] };
     console.log('Received new locations', locations);
     
-    // Store locations locally
+    // Store locations locally and process distance
     locations.forEach(async (location) => {
       const locationData: LocationData = {
         latitude: location.coords.latitude,
@@ -125,31 +277,64 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
       };
       
       try {
-        // Get existing locations
+        // Get user info
+        const userStr = await AsyncStorage.getItem('user');
+        if (!userStr) return;
+        
+        const userObj = JSON.parse(userStr);
+        
+        // Store live tracking data in Firebase
+        await storeLiveTrackingData(userObj.id, locationData);
+        
+        // Get existing locations for distance calculation
         const existingData = await AsyncStorage.getItem('locationHistory');
         const locationHistory: LocationData[] = existingData ? JSON.parse(existingData) : [];
         
         // Calculate and accumulate distance via Google Distance Matrix API
         if (locationHistory.length > 0) {
           const prevLocation = locationHistory[locationHistory.length - 1];
-          const distanceKm = await getDrivingDistanceKm(
+          
+          // Calculate straight-line distance first to filter out very small movements
+          const straightLineDistance = calculateStraightLineDistance(
             prevLocation.latitude,
             prevLocation.longitude,
             locationData.latitude,
             locationData.longitude
           );
-          if (distanceKm != null) {
-            const currentTotalStr = await AsyncStorage.getItem('totalDistance');
-            const currentTotal = currentTotalStr ? parseFloat(currentTotalStr) : 0;
-            const newTotal = currentTotal + distanceKm;
-            await AsyncStorage.setItem('totalDistance', newTotal.toString());
-            console.log(`Distance calculated: ${distanceKm.toFixed(2)} km (Google)`);
+          
+          // Only calculate distance if there's meaningful movement (>20m straight line)
+          const timeDiff = locationData.timestamp - prevLocation.timestamp;
+          const minTimeDiff = 15000; // Reduced to 15 seconds minimum
+          
+          if (timeDiff >= minTimeDiff && straightLineDistance > 0.02) { // >20m straight line
+            const distanceKm = await getDrivingDistanceKm(
+              prevLocation.latitude,
+              prevLocation.longitude,
+              locationData.latitude,
+              locationData.longitude
+            );
+            
+            if (distanceKm != null && distanceKm > 0.005) { // Reduced threshold to >5m
+              const currentTotalStr = await AsyncStorage.getItem('totalDistance');
+              const currentTotal = currentTotalStr ? parseFloat(currentTotalStr) : 0;
+              const newTotal = currentTotal + distanceKm;
+              
+              await AsyncStorage.setItem('totalDistance', newTotal.toString());
+              
+              // Store in Firebase travelled collection
+              await storeTravelledDistance(userObj.id, distanceKm);
+              
+              console.log(`Distance added: ${distanceKm.toFixed(3)} km, Total: ${newTotal.toFixed(2)} km`);
+              console.log(`Straight line: ${straightLineDistance.toFixed(3)} km, API: ${distanceKm.toFixed(3)} km`);
+            } else {
+              console.log(`Distance too small or API failed: ${distanceKm} km`);
+            }
           } else {
-            console.warn('Google Distance API failed or not configured; distance not accumulated');
+            console.log(`Skipped distance calc - time: ${timeDiff}ms, distance: ${straightLineDistance.toFixed(3)}km`);
           }
         }
 
-        // Add new location
+        // Add new location to history
         locationHistory.push(locationData);
         
         // Keep only last 1000 locations to manage storage
@@ -159,41 +344,38 @@ TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
         
         await AsyncStorage.setItem('locationHistory', JSON.stringify(locationHistory));
 
-        // Persist to Firestore (locations history and optional live tracking doc)
+        // Also persist to the old locations collection for backward compatibility
         try {
-          const userStr = await AsyncStorage.getItem('user');
-          if (userStr) {
-            const userObj = JSON.parse(userStr);
-            const historyDoc = {
-              user_id: userObj.id,
-              latitude: locationData.latitude,
-              longitude: locationData.longitude,
-              timestamp: locationData.timestamp,
-              accuracy: locationData.accuracy ?? null,
-              created_at: serverTimestamp(),
-              is_live_tracking: true,
-            };
-            await addDoc(collection(db, 'locations'), historyDoc);
-            // Update live tracking document if active
-            const liveStatus = await AsyncStorage.getItem(`liveTracking_${userObj.id}`);
-            if (liveStatus === 'true') {
-              await setDoc(
-                fsDoc(db, 'live_tracking', userObj.id),
-                {
-                  user_id: userObj.id,
-                  name: userObj.name,
-                  latitude: locationData.latitude,
-                  longitude: locationData.longitude,
-                  accuracy: locationData.accuracy ?? null,
-                  last_update: serverTimestamp(),
-                  timestamp: locationData.timestamp,
-                },
-                { merge: true }
-              );
-            }
+          const historyDoc = {
+            user_id: userObj.id,
+            latitude: locationData.latitude,
+            longitude: locationData.longitude,
+            timestamp: locationData.timestamp,
+            accuracy: locationData.accuracy ?? null,
+            created_at: serverTimestamp(),
+            is_live_tracking: true,
+          };
+          await addDoc(collection(db, 'locations'), historyDoc);
+          
+          // Update live tracking document if active
+          const liveStatus = await AsyncStorage.getItem(`liveTracking_${userObj.id}`);
+          if (liveStatus === 'true') {
+            await setDoc(
+              fsDoc(db, 'live_tracking', userObj.id),
+              {
+                user_id: userObj.id,
+                name: userObj.name,
+                latitude: locationData.latitude,
+                longitude: locationData.longitude,
+                accuracy: locationData.accuracy ?? null,
+                last_update: serverTimestamp(),
+                timestamp: locationData.timestamp,
+              },
+              { merge: true }
+            );
           }
         } catch (persistErr) {
-          console.error('Failed to persist location to Firestore:', persistErr);
+          console.error('Failed to persist location to legacy collections:', persistErr);
         }
         
       } catch (error) {
@@ -237,6 +419,10 @@ export const LocationProvider: React.FC<LocationProviderProps> = ({ children }) 
       if (trackingStatus === 'true') {
         const isTaskRunning = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
         setIsTracking(isTaskRunning);
+        
+        // Also check live tracking status
+        const liveStatus = await AsyncStorage.getItem(`liveTracking_${user.id}`);
+        setIsLiveTracking(liveStatus === 'true' && isTaskRunning);
       }
     } catch (error) {
       console.error('Error checking tracking status:', error);
@@ -267,21 +453,66 @@ export const LocationProvider: React.FC<LocationProviderProps> = ({ children }) 
 
   const calculateTotalDistance = async () => {
     try {
-      // Use accumulated value if present
+      // First, try to get from AsyncStorage (accumulated value)
       const totalDistanceStr = await AsyncStorage.getItem('totalDistance');
       if (totalDistanceStr) {
-        setTotalDistance(parseFloat(totalDistanceStr));
+        const localTotal = parseFloat(totalDistanceStr);
+        setTotalDistance(localTotal);
+        
+        // Also try to sync with Firebase travelled data for today
+        if (user?.id) {
+          await refreshTotalDistanceFromFirebase();
+        }
         return;
       }
 
-      // Optionally, backfill by calling Google API pairwise (can be heavy); skipping by default
-      setTotalDistance(0);
+      // If no local data, try to get from Firebase
+      if (user?.id) {
+        await refreshTotalDistanceFromFirebase();
+      } else {
+        setTotalDistance(0);
+      }
     } catch (error) {
       console.error('Error calculating total distance:', error);
+      setTotalDistance(0);
     }
   };
 
-  // calculateDistance function moved to top level for background task access
+  const refreshTotalDistanceFromFirebase = async () => {
+    if (!user?.id) return;
+    
+    try {
+      const currentDate = getCurrentDateString();
+      const docId = `${currentDate}_${user.id}`;
+      
+      // Use doc() to get a specific document by ID instead of query with where
+      const travelledDocRef = fsDoc(db, 'travelled', docId);
+      const travelledSnapshot = await getDocs(query(collection(db, 'travelled'), where('current_date', '==', currentDate), where('user_id', '==', user.id)));
+      
+      if (!travelledSnapshot.empty) {
+        const data = travelledSnapshot.docs[0].data();
+        const firebaseDistance = data.travelled_distance_kms || 0;
+        
+        // Update local storage and state
+        await AsyncStorage.setItem('totalDistance', firebaseDistance.toString());
+        setTotalDistance(firebaseDistance);
+        
+        console.log(`Synced total distance from Firebase: ${firebaseDistance.toFixed(2)} km`);
+      } else {
+        // If no document exists for today, set distance to 0
+        await AsyncStorage.setItem('totalDistance', '0');
+        setTotalDistance(0);
+        console.log('No distance data found for today, reset to 0');
+      }
+    } catch (error) {
+      console.error('Error refreshing distance from Firebase:', error);
+      // Don't change the current value on error, just log it
+    }
+  };
+
+  const refreshTotalDistance = async (): Promise<void> => {
+    await refreshTotalDistanceFromFirebase();
+  };
 
   const startTracking = async (): Promise<void> => {
     if (!user) return;
@@ -299,8 +530,13 @@ export const LocationProvider: React.FC<LocationProviderProps> = ({ children }) 
 
       await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
         accuracy: Location.Accuracy.High,
-        timeInterval: 30000, // 30 seconds
-        distanceInterval: 10, // 10 meters
+        timeInterval: 15000, // 15 seconds (more frequent)
+        distanceInterval: 10, // 10 meters (more sensitive)
+        foregroundService: {
+          notificationTitle: 'Location Tracking Active',
+          notificationBody: 'Tracking your location for distance calculation',
+          notificationColor: '#4CAF50',
+        },
       });
 
       await AsyncStorage.setItem(`tracking_${user.id}`, 'true');
@@ -348,11 +584,16 @@ export const LocationProvider: React.FC<LocationProviderProps> = ({ children }) 
         throw new Error('Location permission not granted');
       }
 
+      const { status: backgroundStatus } = await Location.requestBackgroundPermissionsAsync();
+      if (backgroundStatus !== 'granted') {
+        console.warn('Background location permission not granted, tracking may be limited');
+      }
+
       // Start background location tracking for distance calculation
       await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
-        accuracy: Location.Accuracy.Balanced,
-        timeInterval: 60000, // 60 seconds (1 minute)
-        distanceInterval: 50, // 50 meters
+        accuracy: Location.Accuracy.High, // Use high accuracy for better distance calculation
+        timeInterval: 15000, // 15 seconds (more frequent updates)
+        distanceInterval: 10, // 10 meters (capture smaller movements)
         foregroundService: {
           notificationTitle: 'Location Tracking Active',
           notificationBody: 'Your location is being tracked for distance calculation',
@@ -405,6 +646,11 @@ export const LocationProvider: React.FC<LocationProviderProps> = ({ children }) 
               },
               { merge: true }
             );
+            
+            // Store in new Firebase structure
+            await storeLiveTrackingData(user.id, locationData);
+            
+            // Keep legacy collection for backward compatibility
             await addDoc(collection(db, 'locations'), {
               user_id: user.id,
               latitude: locationData.latitude,
@@ -440,7 +686,10 @@ export const LocationProvider: React.FC<LocationProviderProps> = ({ children }) 
 
     try {
       // Stop background location tracking
-      await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+      const hasStarted = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+      if (hasStarted) {
+        await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+      }
 
       // Mark live tracking inactive in Firestore
       await setDoc(
@@ -551,6 +800,17 @@ export const LocationProvider: React.FC<LocationProviderProps> = ({ children }) 
     };
   }, [liveTrackingInterval]);
 
+  // Refresh total distance periodically
+  useEffect(() => {
+    if (!user) return;
+    
+    const distanceRefreshInterval = setInterval(() => {
+      refreshTotalDistanceFromFirebase();
+    }, 60000); // Refresh every minute
+    
+    return () => clearInterval(distanceRefreshInterval);
+  }, [user]);
+
   return (
     <LocationContext.Provider
       value={{
@@ -569,6 +829,7 @@ export const LocationProvider: React.FC<LocationProviderProps> = ({ children }) 
         isLiveTracking,
         liveUsers,
         getLiveTrackingUsers,
+        refreshTotalDistance,
       }}
     >
       {children}
